@@ -31,12 +31,59 @@ pub fn decode(path: &Path) -> Result<(Vec<u8>, Option<ImageFormat>, DynamicImage
     Ok((bytes, format, img))
 }
 
+/// Tira do JPEG tudo que não é imagem: EXIF (localização, data, câmera), miniaturas e
+/// comentários. None se a estrutura não for a esperada; aí a imagem é recomprimida.
+fn strip_jpeg(b: &[u8]) -> Option<Vec<u8>> {
+    if !b.starts_with(&[0xff, 0xd8]) {
+        return None;
+    }
+    let mut out = vec![0xff, 0xd8];
+    let mut i = 2;
+    loop {
+        if *b.get(i)? != 0xff {
+            return None;
+        }
+        let marker = *b.get(i + 1)?;
+        match marker {
+            0xff => {
+                i += 1;
+                continue;
+            }
+            // Fim da imagem: o que vier depois (vídeo, outras fotos) não entra.
+            0xd9 => {
+                out.extend([0xff, 0xd9]);
+                return Some(out);
+            }
+            _ => {}
+        }
+        let len = u16::from_be_bytes([*b.get(i + 2)?, *b.get(i + 3)?]) as usize;
+        let mut end = i + 2 + len;
+        if len < 2 || end > b.len() {
+            return None;
+        }
+        if marker == 0xda {
+            // Dados da imagem: vão até o próximo marcador de verdade.
+            while !(*b.get(end)? == 0xff && !matches!(*b.get(end + 1)?, 0x00 | 0xd0..=0xd7 | 0xff)) {
+                end += 1;
+            }
+        }
+        // APP0 (JFIF) e APP14 (Adobe) dizem como ler as cores; os demais são metadados.
+        if !matches!(marker, 0xe1..=0xed | 0xef | 0xfe) {
+            out.extend(&b[i..end]);
+        }
+        i = end;
+    }
+}
+
 fn prepare(path: &Path) -> Result<Prepared> {
     let (bytes, format, img) = decode(path)?;
     let (width, height) = (img.width(), img.height());
 
     // JPEG em RGB/cinza pode ser embutido sem recompressão.
-    if format == Some(ImageFormat::Jpeg) && matches!(img.color(), ColorType::Rgb8 | ColorType::L8) {
+    if format == Some(ImageFormat::Jpeg)
+        && matches!(img.color(), ColorType::Rgb8 | ColorType::L8)
+        && let Some(bytes) = strip_jpeg(&bytes)
+    {
         let cs = if img.color() == ColorType::L8 { "DeviceGray" } else { "DeviceRGB" };
         return Ok(Prepared { width, height, color_space: cs, filter: "DCTDecode", data: bytes, smask: None });
     }

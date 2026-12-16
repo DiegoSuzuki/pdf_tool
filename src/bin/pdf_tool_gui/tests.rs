@@ -113,7 +113,7 @@ fn unificar_do_inicio_ao_fim() {
     finish(&mut h);
     h.get_by_label("PDF salvo como final.pdf");
     h.get_by_label("Abrir arquivo");
-    assert_eq!(pdf_tool::page_count(&out), Ok(6));
+    assert_eq!(pdf_tool::page_count(&out, &[]), Ok(6));
     shot(&mut h, "04-sucesso");
 }
 
@@ -178,7 +178,7 @@ fn separar_valida_e_confirma_substituicao() {
 
     click(&mut h, "Gerar 2 arquivos");
     finish(&mut h);
-    assert_eq!(pdf_tool::page_count(&d.join("doc_1-2.pdf")), Ok(2));
+    assert_eq!(pdf_tool::page_count(&d.join("doc_1-2.pdf"), &[]), Ok(2));
     shot(&mut h, "08-separado");
 
     // De novo: os arquivos já existem.
@@ -191,7 +191,7 @@ fn separar_valida_e_confirma_substituicao() {
     click(&mut h, "Gerar 2 arquivos");
     click(&mut h, "Substituir");
     finish(&mut h);
-    assert_eq!(pdf_tool::page_count(&d.join("doc_4.pdf")), Ok(1));
+    assert_eq!(pdf_tool::page_count(&d.join("doc_4.pdf"), &[]), Ok(1));
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn imagens_e_erro_ao_salvar() {
     let (ctx, out) = (h.ctx.clone(), d.join("ok.pdf"));
     h.state_mut().images_to(&ctx, out.clone());
     finish(&mut h);
-    assert_eq!(pdf_tool::page_count(&out), Ok(3));
+    assert_eq!(pdf_tool::page_count(&out, &[]), Ok(3));
 }
 
 #[cfg(windows)]
@@ -238,4 +238,82 @@ fn sobre_mostra_dedicatoria_com_dois_cliques() {
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
     assert!(!h.state().show_about);
+}
+
+/// Copia um PDF protegendo-o com senha.
+fn lock(src: &Path, name: &str, password: &str) -> PathBuf {
+    let mut doc = lopdf::Document::load(src).unwrap();
+    let id = lopdf::Object::string_literal("0123456789abcdef");
+    doc.trailer.set("ID", vec![id.clone(), id]);
+    let version = lopdf::EncryptionVersion::V2 {
+        document: &doc,
+        owner_password: "dono",
+        user_password: password,
+        key_length: 128,
+        permissions: lopdf::Permissions::all(),
+    };
+    let state = lopdf::EncryptionState::try_from(version).unwrap();
+    doc.encrypt(&state).unwrap();
+    let out = src.with_file_name(name);
+    doc.save(&out).unwrap();
+    out
+}
+
+#[test]
+fn senha_errada_certa_e_reaproveitada() {
+    use egui::accesskit::Role;
+    let d = dir("senha");
+    let mut h = harness([900.0, 620.0], false);
+    let a = pdf(&d, "a.pdf", 2);
+    let files = vec![a.clone(), lock(&a, "b.pdf", "Segredo1"), lock(&a, "c.pdf", "Segredo1")];
+    add(&mut h, files);
+    h.get_by_label("Digite a senha do arquivo protegido para continuar.");
+    shot(&mut h, "13-protegido");
+
+    click(&mut h, "Digitar senha…");
+    let field = h.get_by_role(Role::PasswordInput);
+    assert!(field.is_focused());
+    field.type_text("errada");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    wait(&mut h, |a| a.ask.as_ref().is_some_and(|a| a.wrong));
+    h.get_by_label("Senha incorreta. Confira maiúsculas e minúsculas.");
+    assert!(h.state().passwords.is_empty());
+    shot(&mut h, "14-senha-errada");
+
+    h.get_by_role(Role::PasswordInput).focus();
+    h.run_steps(2);
+    h.get_by_role(Role::PasswordInput).type_text("Segredo1");
+    h.run_steps(2);
+    click(&mut h, "Abrir");
+    // A senha de b.pdf abre também c.pdf.
+    wait(&mut h, |a| a.ask.is_none() && a.merge.iter().all(|f| f.state == FileState::Ready(2)));
+    h.get_by_label("O PDF final terá 6 páginas e ficará sem senha.");
+
+    let (ctx, out) = (h.ctx.clone(), d.join("livre.pdf"));
+    h.state_mut().merge_to(&ctx, out.clone());
+    finish(&mut h);
+    assert_eq!(pdf_tool::page_count(&out, &[]), Ok(6));
+}
+
+#[test]
+fn separar_com_senha() {
+    let d = dir("senha2");
+    let mut h = harness([640.0, 480.0], true);
+    click(&mut h, "Separar PDF");
+    let a = pdf(&d, "a.pdf", 2);
+    let b = lock(&a, "b.pdf", "x y");
+    add(&mut h, vec![b]);
+    h.get_by_label("Digite a senha para continuar.");
+    click(&mut h, "Digitar senha…");
+    h.get_by_role(egui::accesskit::Role::PasswordInput).type_text("x y");
+    h.run_steps(2);
+    shot(&mut h, "15-senha-escuro");
+    click(&mut h, "Abrir");
+    wait(&mut h, |a| a.ask.is_none());
+    h.get_by_label("Os arquivos gerados ficarão sem senha.");
+    click(&mut h, "Gerar 2 arquivos");
+    finish(&mut h);
+    assert_eq!(pdf_tool::page_count(&d.join("b_2.pdf"), &[]), Ok(1));
 }

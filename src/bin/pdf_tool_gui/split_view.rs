@@ -40,12 +40,20 @@ impl App {
         let (detail, color) = match &f.state {
             FileState::Loading => ("Lendo o arquivo…".into(), p.dim),
             FileState::Ready(n) => (format!("{}, {}, em {}", plural(*n as usize, "página", "páginas"), f.size, f.folder()), p.dim),
+            FileState::Locked => ("Protegido por senha.".into(), p.dim),
             FileState::Bad(e) => (e.clone(), p.err),
         };
         let total = if let FileState::Ready(n) = f.state { n } else { 0 };
         if card(ui, Icon::Doc, &f.name, Some((&detail, color)), &f.path.display().to_string(), "Trocar…") {
             self.pick_split(ui.ctx());
             return;
+        }
+        if f.state == FileState::Locked {
+            let (id, name) = (f.id, f.name.clone());
+            ui.add_space(8.0);
+            if button(ui, "Digitar senha…").clicked() {
+                self.ask_password(id, name);
+            }
         }
         if total == 0 {
             return;
@@ -135,9 +143,11 @@ impl App {
         let info = match (state, &names) {
             (None, _) => "Escolha o PDF que quer separar.",
             (Some(FileState::Bad(_)), _) => "Escolha outro PDF para continuar.",
+            (Some(FileState::Locked), _) => "Digite a senha para continuar.",
             (Some(FileState::Loading), _) => "Lendo o arquivo…",
             (_, None) => "Digite os intervalos que quer separar.",
             (_, Some(Err(_))) => "Corrija os intervalos para continuar.",
+            _ if self.split_file.as_ref().is_some_and(|f| f.protected) => "Os arquivos gerados ficarão sem senha.",
             _ => "O PDF original não é alterado.",
         };
         Footer {
@@ -158,8 +168,9 @@ impl App {
     fn split_run(&mut self, ctx: &egui::Context) {
         let (Some(Ok(names)), Some(dir), Some(f)) = (self.split_names(), self.split_dir.clone(), &self.split_file) else { return };
         let (input, ranges) = (f.path.clone(), self.ranges().map(str::to_owned));
+        let passwords = self.passwords.clone();
         self.spawn(ctx, "Separando PDF…", move || {
-            split::run(&input, &dir, ranges.as_deref())?;
+            split::run(&input, &dir, ranges.as_deref(), &passwords)?;
             let text = format!("{} em {}", plural(names.len(), "arquivo gerado", "arquivos gerados"), dir.display());
             Ok(Outcome { text, file: None, folder: dir })
         });

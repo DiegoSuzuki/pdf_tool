@@ -235,6 +235,7 @@ pub fn card(ui: &mut Ui, ic: Icon, top: &str, bottom: Option<(&str, Color32)>, h
 pub enum ListAction {
     Move(usize, usize),
     Remove(usize),
+    Unlock(usize),
     Clear,
 }
 
@@ -314,10 +315,20 @@ pub fn file_list(ui: &mut Ui, items: &[FileItem], heading: &str) -> Option<ListA
             crate::FileState::Loading => ("Lendo…".into(), f.folder(), p.dim),
             crate::FileState::Ready(n) if !f.is_image => (crate::plural(*n as usize, "página", "páginas"), f.folder(), p.dim),
             crate::FileState::Ready(_) => (String::new(), f.folder(), p.dim),
+            crate::FileState::Locked => (String::new(), "Protegido por senha.".into(), p.dim),
             crate::FileState::Bad(e) => (String::new(), e.clone(), p.err),
         };
-        let meta_rect = Rect::from_min_max(pos2(row.right() - if f.is_image { 164.0 } else { 196.0 }, mid - 17.0), pos2(row.right() - 108.0, mid + 17.0));
+        let locked = f.state == crate::FileState::Locked;
+        let meta_width = if locked { 236.0 } else if f.is_image { 164.0 } else { 196.0 };
+        let meta_rect = Rect::from_min_max(pos2(row.right() - meta_width, mid - 17.0), pos2(row.right() - 108.0, mid + 17.0));
+        let unlock = locked && place(ui, meta_rect, Layout::right_to_left(Align::Center), |ui| button(ui, "Digitar senha…").clicked());
+        if unlock {
+            action = Some(ListAction::Unlock(i));
+        }
         place(ui, meta_rect, Layout::top_down(Align::Max), |ui| {
+            if locked {
+                return;
+            }
             ui.spacing_mut().item_spacing.y = 0.0;
             if meta.is_empty() {
                 ui.add_space(8.0);

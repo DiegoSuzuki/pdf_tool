@@ -1,5 +1,5 @@
+use crate::document::{Builder, open};
 use anyhow::{Context, Result, bail};
-use lopdf::Document;
 use std::fs;
 use std::path::Path;
 
@@ -51,22 +51,17 @@ pub fn output_name(input: &Path, (a, b): (u32, u32), total: u32) -> String {
     }
 }
 
-pub fn run(input: &Path, out_dir: &Path, ranges: Option<&str>) -> Result<()> {
-    let base = Document::load(input)
-        .with_context(|| format!("falha ao abrir {}", input.display()))?;
-    let total = base.get_pages().len() as u32;
+pub fn run(input: &Path, out_dir: &Path, ranges: Option<&str>, passwords: &[String]) -> Result<()> {
+    let base = open(input, passwords).with_context(|| format!("falha ao abrir {}", input.display()))?;
+    let pages: Vec<_> = base.page_iter().collect();
+    let total = pages.len() as u32;
     let ranges = resolve_ranges(ranges, total)?;
 
     fs::create_dir_all(out_dir)?;
 
     for (a, b) in &ranges {
-        let mut doc = base.clone();
-        let remove: Vec<u32> = (1..=total).filter(|p| p < a || p > b).collect();
-        doc.delete_pages(&remove);
-        doc.prune_objects();
-        doc.renumber_objects();
-        doc.compress();
-
+        let mut doc = Builder::default();
+        doc.add(&base, &pages[*a as usize - 1..*b as usize])?;
         let path = out_dir.join(output_name(input, (*a, *b), total));
         doc.save(&path)?;
         println!("gerado {}", path.display());

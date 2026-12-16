@@ -20,6 +20,9 @@ enum Command {
         /// PDF de saída
         #[arg(short, long, default_value = "unificado.pdf")]
         output: PathBuf,
+        /// Senha dos PDFs protegidos (repita a opção se houver mais de uma)
+        #[arg(long = "senha", value_name = "SENHA")]
+        passwords: Vec<String>,
     },
     /// Separa um PDF: uma página por arquivo, ou por intervalos
     Split {
@@ -32,6 +35,9 @@ enum Command {
         /// Sem esta opção, gera um arquivo por página.
         #[arg(short, long)]
         ranges: Option<String>,
+        /// Senha do PDF, se ele for protegido
+        #[arg(long = "senha", value_name = "SENHA")]
+        passwords: Vec<String>,
     },
     /// Converte uma ou mais imagens (JPG, PNG, BMP, GIF, WEBP, TIFF) em um PDF
     Img2pdf {
@@ -48,10 +54,11 @@ enum Command {
 }
 
 fn main() -> Result<()> {
+    pdf_tool::harden();
     match Cli::parse().command {
-        Command::Merge { inputs, output } => merge::run(&inputs, &output),
-        Command::Split { input, output_dir, ranges } => {
-            split::run(&input, &output_dir, ranges.as_deref())
+        Command::Merge { inputs, output, passwords } => merge::run(&inputs, &output, &passwords),
+        Command::Split { input, output_dir, ranges, passwords } => {
+            split::run(&input, &output_dir, ranges.as_deref(), &passwords)
         }
         Command::Img2pdf { inputs, output, page } => convert::run(&inputs, &output, page),
     }

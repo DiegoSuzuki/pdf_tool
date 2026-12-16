@@ -9,7 +9,7 @@ mod theme;
 mod widgets;
 
 use eframe::egui::{self, Align, Layout, Margin, ThemePreference, vec2};
-use pdf_tool::PageSize;
+use pdf_tool::{OpenError, PageSize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -34,6 +34,8 @@ enum FileState {
     Loading,
     /// Pronto, com a quantidade de páginas.
     Ready(u32),
+    /// Precisa de senha.
+    Locked,
     Bad(String),
 }
 
@@ -45,6 +47,8 @@ struct FileItem {
     size: String,
     is_image: bool,
     state: FileState,
+    /// Foi aberto com senha; o PDF gerado sai sem ela.
+    protected: bool,
     thumb: Option<egui::TextureHandle>,
 }
 
@@ -58,6 +62,7 @@ impl FileItem {
             is_image: is_image(&path),
             path,
             state: FileState::Loading,
+            protected: false,
             thumb: None,
         }
     }
@@ -82,7 +87,7 @@ enum Status {
 }
 
 enum Msg {
-    File(u64, FileState, Option<egui::TextureHandle>),
+    File { id: u64, state: FileState, protected: bool, thumb: Option<egui::TextureHandle> },
     Finished(View, Result<Outcome, String>),
 }
 
@@ -90,6 +95,15 @@ struct Toast {
     text: String,
     undo: Option<(View, Vec<FileItem>)>,
     until: f64,
+}
+
+/// Janela que pede a senha de um arquivo.
+struct AskPassword {
+    id: u64,
+    name: String,
+    input: String,
+    wrong: bool,
+    checking: bool,
 }
 
 /// Rodapé da tela: resumo (ou motivo do bloqueio) e botão principal.
@@ -111,6 +125,9 @@ struct App {
     split_ranges: String,
     /// Quantos arquivos já existentes seriam substituídos; aberto = pede confirmação.
     confirm_overwrite: Option<usize>,
+    ask: Option<AskPassword>,
+    /// Senhas que já funcionaram, só na memória e só enquanto o programa está aberto.
+    passwords: Vec<String>,
     status: [Status; 3],
     toast: Option<Toast>,
     show_about: bool,
@@ -144,6 +161,8 @@ impl App {
             split_by_ranges: false,
             split_ranges: String::new(),
             confirm_overwrite: None,
+            ask: None,
+            passwords: vec![],
             status: [Status::Idle, Status::Idle, Status::Idle],
             toast: None,
             show_about: false,
@@ -193,27 +212,32 @@ impl App {
     /// Lê páginas e miniaturas em segundo plano.
     fn inspect(&self, ctx: &egui::Context, items: &[FileItem]) {
         let jobs: Vec<_> = items.iter().map(|f| (f.id, f.path.clone(), f.is_image)).collect();
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        let (tx, ctx, passwords) = (self.tx.clone(), ctx.clone(), self.passwords.clone());
         std::thread::spawn(move || {
             for (id, path, is_image) in jobs {
                 let read = || {
                     if !is_image {
-                        return match pdf_tool::page_count(&path) {
-                            Ok(n) => (FileState::Ready(n), None),
-                            Err(e) => (FileState::Bad(e), None),
+                        let first = pdf_tool::page_count(&path, &[]);
+                        let protected = matches!(first, Err(OpenError::Locked { .. }));
+                        let pages = if protected { pdf_tool::page_count(&path, &passwords) } else { first };
+                        let state = match pages {
+                            Ok(n) => FileState::Ready(n),
+                            Err(OpenError::Locked { .. }) => FileState::Locked,
+                            Err(OpenError::Bad(e)) => FileState::Bad(e),
                         };
+                        return (state, protected, None);
                     }
                     match pdf_tool::convert::decode(&path) {
                         Ok((_, _, img)) => {
                             let small = img.thumbnail(132, 102).to_rgba8();
-                            (FileState::Ready(1), Some(texture(&ctx, "thumb", &small)))
+                            (FileState::Ready(1), false, Some(texture(&ctx, "thumb", &small)))
                         }
-                        Err(_) => (FileState::Bad("Não foi possível ler: imagem danificada ou formato não aceito.".into()), None),
+                        Err(_) => (FileState::Bad("Não foi possível ler: imagem danificada ou formato não aceito.".into()), false, None),
                     }
                 };
-                let (state, thumb) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read))
-                    .unwrap_or_else(|_| (FileState::Bad("Não foi possível ler este arquivo.".into()), None));
-                if tx.send(Msg::File(id, state, thumb)).is_err() {
+                let (state, protected, thumb) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read))
+                    .unwrap_or_else(|_| (FileState::Bad("Não foi possível ler este arquivo.".into()), false, None));
+                if tx.send(Msg::File { id, state, protected, thumb }).is_err() {
                     return;
                 }
                 ctx.request_repaint();
@@ -221,7 +245,7 @@ impl App {
         });
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Finished(view, r) => {
@@ -230,15 +254,103 @@ impl App {
                         Err(e) => Status::Failed(e),
                     }
                 }
-                Msg::File(id, state, thumb) => {
+                Msg::File { id, state, protected, thumb } => {
+                    self.password_checked(ctx, id, &state);
                     let undo = self.toast.iter_mut().filter_map(|t| t.undo.as_mut()).flat_map(|(_, l)| l);
                     let all = self.merge.iter_mut().chain(&mut self.images).chain(&mut self.split_file).chain(undo);
                     for f in all.filter(|f| f.id == id) {
                         f.state = state.clone();
                         f.thumb = thumb.clone();
+                        f.protected = protected;
                     }
                 }
             }
+        }
+    }
+
+    /// Abre a janela de senha para um arquivo.
+    fn ask_password(&mut self, id: u64, name: String) {
+        self.ask = Some(AskPassword { id, name, input: String::new(), wrong: false, checking: false });
+    }
+
+    /// Resultado da conferência da senha digitada.
+    fn password_checked(&mut self, ctx: &egui::Context, id: u64, state: &FileState) {
+        let Some(ask) = self.ask.as_mut().filter(|a| a.id == id && a.checking) else { return };
+        if *state == FileState::Locked {
+            (ask.wrong, ask.checking) = (true, false);
+            self.passwords.pop();
+            return;
+        }
+        self.ask = None;
+        // A mesma senha costuma valer para outros arquivos que ainda estão fechados.
+        let others: Vec<_> = self
+            .merge
+            .iter()
+            .chain(&self.split_file)
+            .filter(|f| f.id != id && f.state == FileState::Locked)
+            .cloned()
+            .collect();
+        self.inspect(ctx, &others);
+    }
+
+    fn password_ui(&mut self, ctx: &egui::Context) {
+        let Some(ask) = &mut self.ask else { return };
+        let id = egui::Id::unique("password");
+        let first = ctx.data(|d| d.get_temp::<u64>(id)) != Some(ask.id);
+        let dialog = widgets::modal(ctx, "password-dialog").show(ctx, |ui| {
+            let p = palette(ui);
+            ui.set_width(380.0);
+            ui.label(title("PDF protegido por senha"));
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(format!("Digite a senha para abrir \"{}\".", ask.name)).wrap());
+            ui.add_space(8.0);
+            let stroke = if ask.wrong { egui::Stroke::new(2.0, p.err) } else { egui::Stroke::new(1.0, p.ctl) };
+            let frame = egui::Frame::new().fill(p.bg).stroke(stroke).corner_radius(theme::RADIUS);
+            let label = ui.label("Senha");
+            let field = egui::TextEdit::singleline(&mut ask.input)
+                .id(id)
+                .password(true)
+                .interactive(!ask.checking)
+                .desired_width(f32::INFINITY)
+                .frame(frame.inner_margin(Margin::symmetric(10, 7)));
+            let field = ui.add(field).labelled_by(label.id);
+            if first {
+                field.request_focus();
+            }
+            if field.changed() {
+                ask.wrong = false;
+            }
+            if ask.wrong {
+                ui.horizontal(|ui| {
+                    icon(ui, Icon::Error, 16.0, p.err);
+                    ui.colored_label(p.err, "Senha incorreta. Confira maiúsculas e minúsculas.");
+                });
+            } else {
+                ui.weak("A senha não é gravada. O PDF gerado ficará sem senha.");
+            }
+            ui.add_space(10.0);
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                let ready = !ask.input.is_empty() && !ask.checking;
+                let ok = primary(ui, if ask.checking { "Abrindo…" } else { "Abrir" }, ready).clicked();
+                let cancel = button(ui, "Cancelar").clicked();
+                (ready && (ok || enter), cancel)
+            })
+            .inner
+        });
+        ctx.data_mut(|d| d.insert_temp(id, ask.id));
+        let (submit, cancel) = dialog.inner;
+        if submit {
+            ask.checking = true;
+            let (id, password) = (ask.id, std::mem::take(&mut ask.input));
+            self.passwords.push(password);
+            let files: Vec<_> = self.merge.iter().chain(&self.split_file).filter(|f| f.id == id).cloned().collect();
+            self.inspect(ctx, &files);
+        } else if !ask.checking && (cancel || dialog.should_close()) {
+            self.ask = None;
+        }
+        if self.ask.is_none() {
+            ctx.data_mut(|d| d.remove::<u64>(id));
         }
     }
 
@@ -285,6 +397,11 @@ impl App {
             ListAction::Move(from, to) => {
                 let f = list.remove(from);
                 list.insert(to, f);
+                return;
+            }
+            ListAction::Unlock(i) => {
+                let (id, name) = (list[i].id, list[i].name.clone());
+                self.ask_password(id, name);
                 return;
             }
             ListAction::Remove(i) => format!("\"{}\" saiu da lista.", list.remove(i).name),
@@ -451,10 +568,10 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.poll();
+        self.poll(&ctx);
 
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        if !self.show_about && self.confirm_overwrite.is_none() {
+        if !self.show_about && self.confirm_overwrite.is_none() && self.ask.is_none() {
             self.add_files(&ctx, dropped);
         }
 
@@ -503,6 +620,7 @@ impl eframe::App for App {
             }
         }
         self.overwrite_ui(&ctx);
+        self.password_ui(&ctx);
         self.toast_ui(&ctx);
         self.about_ui(&ctx);
     }
@@ -515,6 +633,11 @@ fn ask_save(name: &str, near: Option<&FileItem>) -> Option<PathBuf> {
         d = d.set_directory(dir);
     }
     d.save_file().map(|p| if ext(&p) == "pdf" { p } else { PathBuf::from(format!("{}.pdf", p.display())) })
+}
+
+/// Complemento do resumo quando a saída perde a proteção.
+fn unprotected_note(protected: bool) -> &'static str {
+    if protected { " e ficará sem senha" } else { "" }
 }
 
 fn saved(file: PathBuf) -> Outcome {
@@ -544,8 +667,14 @@ fn explain(e: &anyhow::Error) -> String {
     format!("Não foi possível concluir: {why}")
 }
 
+/// Caminho completo: só o nome faria o Windows procurar primeiro na pasta do programa.
+fn explorer() -> std::process::Command {
+    let windows = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from("C:\\Windows"), PathBuf::from);
+    std::process::Command::new(windows.join("explorer.exe"))
+}
+
 fn open(path: &Path) {
-    let _ = std::process::Command::new("explorer").arg(path).spawn();
+    let _ = explorer().arg(path).spawn();
 }
 
 /// Abre a pasta no Explorer, com o arquivo selecionado quando houver.
@@ -553,7 +682,7 @@ fn reveal(file: Option<&Path>, folder: &Path) {
     #[cfg(windows)]
     if let Some(f) = file {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", f.display())).spawn();
+        let _ = explorer().raw_arg(format!("/select,\"{}\"", f.display())).spawn();
         return;
     }
     let _ = file;
@@ -578,6 +707,7 @@ fn human_size(bytes: u64) -> String {
 }
 
 fn main() -> eframe::Result<()> {
+    pdf_tool::harden();
     let icon = decode_png(APP_PNG);
     let (width, height) = icon.dimensions();
     let options = eframe::NativeOptions {
