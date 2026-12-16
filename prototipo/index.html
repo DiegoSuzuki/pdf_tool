@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF Tool: protótipo</title>
+<style>
+:root {
+  color-scheme:light;
+  --stage:#d5dbe3; --stage-ink:#27313d;
+  --bg:#ffffff; --side:#f1f4f8; --raise:#f7f9fb; --line:#d6dde6; --ctl:#7d8997;
+  --ink:#18212c; --dim:#536070; --acc:#1d56c9; --acc-ink:#ffffff; --sel:#dfe9fc;
+  --err:#b3202a; --err-bg:#fdecec; --ok:#17693c; --ok-bg:#e6f5ec;
+  --toast:#222c38; --toast-ink:#ffffff; --toast-act:#a9c6ff;
+}
+:root[data-theme=dark] {
+  color-scheme:dark;
+  --stage:#0d1116; --stage-ink:#c9d2dd;
+  --bg:#1c222a; --side:#161b22; --raise:#232a34; --line:#38424f; --ctl:#8290a1;
+  --ink:#e9eef4; --dim:#a6b2c0; --acc:#8db4ff; --acc-ink:#0c1c3a; --sel:#263a5e;
+  --err:#ff9c9c; --err-bg:#43232a; --ok:#86d9a6; --ok-bg:#1d3a2b;
+  --toast:#e9eef4; --toast-ink:#18212c; --toast-act:#1d4fb8;
+}
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { margin:0; min-height:100vh; padding:16px; background:var(--stage); color:var(--ink);
+  font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  display:flex; flex-direction:column; align-items:center; gap:14px }
+button,input { font:inherit; color:inherit }
+button { cursor:pointer }
+button:disabled { cursor:default }
+:focus-visible { outline:2px solid var(--acc); outline-offset:2px }
+h1,h2,p,ol,ul { margin:0; padding:0 }
+svg { display:block; flex:none }
+
+/* controles do protótipo, fora da janela */
+.demo { color:var(--stage-ink); display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; justify-content:center }
+.demo div { display:flex; flex-wrap:wrap; gap:2px }
+.demo button { background:none; border:0; border-radius:4px; padding:4px 10px }
+.demo button:hover { text-decoration:underline }
+.demo button[aria-pressed=true] { background:var(--stage-ink); color:var(--stage) }
+
+/* janela */
+.win { width:900px; max-width:100%; height:620px; background:var(--bg); border:1px solid var(--line); border-radius:8px;
+  overflow:hidden; display:flex; flex-direction:column; position:relative; box-shadow:0 12px 36px rgb(0 0 0/.22) }
+.win.min { width:640px; height:480px }
+.bar { height:32px; flex:none; background:var(--side); display:flex; align-items:center; gap:8px; padding-left:12px; font-size:12px }
+.bar span:last-child { margin-left:auto; display:flex; color:var(--dim) }
+.bar i { width:44px; text-align:center; font-style:normal }
+.body { flex:1; display:flex; min-height:0 }
+.side { width:184px; flex:none; background:var(--side); padding:8px; display:flex; flex-direction:column; gap:2px }
+.nav { display:flex; align-items:center; gap:10px; width:100%; min-height:38px; padding:0 10px; border:0; border-radius:5px; background:none; text-align:left; white-space:nowrap }
+.nav:hover { background:var(--line) }
+.nav[aria-current] { background:var(--sel); font-weight:600 }
+.nav[aria-current] svg { color:var(--acc) }
+.side .end { margin-top:auto; display:grid; gap:8px }
+.theme { display:flex; border:1px solid var(--line); border-radius:5px; overflow:hidden }
+.theme button { flex:1; border:0; background:none; padding:5px 0; font-size:12px }
+.theme button:focus-visible { outline-offset:-2px }
+.theme button[aria-pressed=true] { background:var(--sel); font-weight:600 }
+
+main { flex:1; min-width:0; display:flex; flex-direction:column }
+.scroll { flex:1; overflow:auto; padding:20px 24px 16px; display:flex; flex-direction:column; gap:14px }
+h1 { font-size:22px; font-weight:600; line-height:1.2 }
+h2 { font-size:14px; font-weight:600 }
+.dim { color:var(--dim) }
+.btn { min-height:32px; padding:0 14px; border:1px solid var(--ctl); border-radius:5px; background:var(--bg); white-space:nowrap }
+.btn:hover:not(:disabled) { background:var(--raise) }
+.btn.pri { background:var(--acc); border-color:var(--acc); color:var(--acc-ink); font-weight:600; min-height:36px; padding:0 18px }
+.btn.pri:hover:not(:disabled) { background:var(--acc); filter:brightness(1.1) }
+.btn.pri:disabled { background:var(--raise); border-color:var(--line); color:var(--dim); font-weight:400 }
+.link { border:0; background:none; color:var(--acc); padding:4px 2px; text-decoration:underline; text-underline-offset:3px }
+
+.drop { border:1.5px dashed var(--ctl); border-radius:7px; padding:12px 14px; display:flex; align-items:center; gap:12px; background:var(--raise) }
+.drop.big { flex:1; min-height:190px; flex-direction:column; justify-content:center; text-align:center }
+.drop.over { border-color:var(--acc); background:var(--sel) }
+.drop > svg { color:var(--dim) }
+.listhead { display:flex; align-items:center; justify-content:space-between }
+.list { list-style:none; border:1px solid var(--line); border-radius:7px }
+.row { display:flex; align-items:center; gap:10px; padding:7px 8px 7px 10px; min-height:50px }
+.row + .row { border-top:1px solid var(--line) }
+.row[draggable=true] .grip { cursor:grab; color:var(--dim) }
+.row.drag { opacity:.45 }
+.row.into { box-shadow:inset 0 3px 0 var(--acc) }
+.num { width:18px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums }
+.name { flex:1; min-width:0 }
+.name > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.name small, .meta { font-size:12px; color:var(--dim) }
+.name small { display:block }
+.meta { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums }
+.bad small { color:var(--err); white-space:normal }
+.ico { width:30px; height:30px; display:grid; place-items:center; border:0; border-radius:5px; background:none; color:var(--ink) }
+.ico:hover:not(:disabled) { background:var(--sel) }
+.ico:disabled { color:var(--line) }
+.acts { display:flex }
+.thumb { width:44px; height:34px; border-radius:3px; flex:none }
+
+.field { display:grid; gap:6px; justify-items:start }
+.card { display:flex; align-items:center; gap:12px; width:100%; border:1px solid var(--line); border-radius:7px; padding:9px 12px }
+fieldset { border:0; margin:0; padding:0; display:grid; gap:6px; min-width:0 }
+legend { font-weight:600; padding:0; margin-bottom:6px }
+.opt { display:flex; align-items:center; gap:8px }
+.opt input { accent-color:var(--acc); width:16px; height:16px; margin:0 }
+.opts { display:flex; flex-wrap:wrap; gap:6px 20px }
+.text { width:280px; max-width:100%; height:34px; padding:0 10px; border:1px solid var(--ctl); border-radius:5px; background:var(--bg) }
+.text[aria-invalid=true] { border:2px solid var(--err) }
+.msg { display:flex; gap:6px; align-items:flex-start; color:var(--err) }
+.msg svg { margin-top:2px }
+.outs { list-style:none; display:flex; flex-wrap:wrap; gap:4px 18px; font-variant-numeric:tabular-nums }
+
+.note { display:flex; align-items:center; gap:10px; margin:0 24px 12px; padding:9px 12px; border-radius:6px }
+.note.ok { background:var(--ok-bg) } .note.ok > svg { color:var(--ok) }
+.note.err { background:var(--err-bg) } .note.err > svg { color:var(--err) }
+.note p { flex:1; min-width:0; overflow-wrap:anywhere }
+.foot { flex:none; border-top:1px solid var(--line); padding:12px 24px; display:flex; align-items:center; gap:16px; min-height:62px }
+.foot p { flex:1; min-width:0 }
+.prog { height:4px; border-radius:2px; background:var(--line); overflow:hidden; margin-top:6px; max-width:300px }
+.prog i { display:block; width:35%; height:100%; background:var(--acc); animation:run 1.3s ease-in-out infinite alternate }
+@keyframes run { to { transform:translateX(186%) } }
+@media (prefers-reduced-motion:reduce) { .prog i { animation:none; width:100% } }
+
+.toast { position:absolute; left:50%; bottom:76px; transform:translateX(-50%); background:var(--toast); color:var(--toast-ink);
+  border-radius:6px; padding:6px 8px 6px 14px; display:flex; gap:10px; align-items:center; white-space:nowrap; box-shadow:0 4px 14px rgb(0 0 0/.3) }
+.toast button { border:0; background:none; color:var(--toast-act); font-weight:600; padding:4px 8px }
+dialog { border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--ink); padding:24px 28px 20px; width:400px; max-width:calc(100vw - 32px); text-align:center }
+dialog::backdrop { background:rgb(0 0 0/.45) }
+dialog .heart { border:0; background:none; padding:4px; border-radius:6px; margin:0 auto 4px; display:block }
+dialog p { margin-top:4px } dialog .btn { margin-top:18px }
+.win.min .scroll { padding:14px 16px 12px; gap:10px } .win.min .foot { padding:10px 16px } .win.min .note { margin:0 16px 10px }
+.win.min .side { width:172px } .win.min .drop.big { min-height:150px }
+</style>
+</head>
+<body>
+<div class="demo" aria-label="Controles do protótipo">
+  <strong>Protótipo</strong>
+  <div id="demo-state" role="group" aria-label="Estado da tela"></div>
+  <div><button id="demo-size" aria-pressed="false">Janela mínima (640 × 480)</button></div>
+</div>
+
+<div class="win" id="win">
+  <div class="bar" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="4" width="9" height="11" rx="1" fill="#94a3b8"/><rect x="1" y="2" width="9" height="12" rx="1" fill="#fff" stroke="#94a3b8" stroke-width=".7"/><path fill="#dc2626" d="M1 6h9v4H1z"/></svg><span>PDF Tool</span><span><i>–</i><i>□</i><i>×</i></span></div>
+  <div class="body">
+    <nav class="side" id="side" aria-label="Funções"></nav>
+    <main id="main"></main>
+  </div>
+  <div id="toast" role="status"></div>
+</div>
+
+<dialog id="about" aria-labelledby="about-t">
+  <button class="heart" id="heart" aria-label="Coração"><svg width="72" height="72" viewBox="0 0 24 24"><path fill="#dc2540" d="M12 21.3C5.4 16 2 12.700 2 8.600 2 5.500 4.400 3.200 7.300 3.200c1.900 0 3.700 1 4.700 2.600 1-1.600 2.800-2.600 4.700-2.600C19.600 3.200 22 5.500 22 8.600c0 4.100-3.400 7.400-10 12.700z"/></svg></button>
+  <p id="ded" hidden><em>Feito com carinho para minha esposa Lihh</em></p>
+  <h1 id="about-t">PDF Tool</h1>
+  <p>Versão 0.1.0</p>
+  <p class="dim">Unifica, separa PDFs e converte imagens em PDF.</p>
+  <button class="btn" id="about-x">Fechar</button>
+</dialog>
+
+<script>
+const P = {
+  merge:'<path d="M3 3h6v5M3 17h6v-5M9 8l4 2-4 2M13 10h4"/>',
+  split:'<path d="M3 10h5M8 10l4-6h5M8 10l4 6h5"/>',
+  img:'<rect x="3" y="4" width="14" height="12" rx="1.500"/><circle cx="7.500" cy="8.500" r="1.300"/><path d="m4 15 4.500-4 3 2.500L14 11l3 3"/>',
+  info:'<circle cx="10" cy="10" r="7"/><path d="M10 9v5M10 6v.5"/>',
+  err:'<circle cx="10" cy="10" r="7"/><path d="M10 6v5M10 13.500v.5"/>',
+  ok:'<circle cx="10" cy="10" r="7"/><path d="m6.500 10.500 2.500 2.500 4.500-5.500"/>',
+  up:'<path d="M10 16V4M5 9l5-5 5 5"/>', down:'<path d="M10 4v12M5 11l5 5 5-5"/>', x:'<path d="m5 5 10 10M15 5 5 15"/>',
+  doc:'<path d="M5 2h7l4 4v12H5zM12 2v4h4"/>', add:'<path d="M10 3v10M6 9l4 4 4-4M3 14v3h14v-3"/>',
+  dir:'<path d="M2.500 5h5l2 2h8v9h-15z"/>',
+  grip:'<path d="M7 5v.1M7 10v.1M7 15v.1M13 5v.1M13 10v.1M13 15v.1" stroke-width="2.500"/>'
+};
+const ic = (n, s=18) => `<svg width="${s}" height="${s}" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $ = q => document.querySelector(q);
+const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
+
+let uid = 0;
+const DOCS = 'C:\\Documentos\\Contratos', PICS = 'C:\\Imagens\\Recibos';
+const pdf = (n, p, s, bad) => ({id:++uid, n, p, s, d:DOCS, bad});
+const pic = (n, s, c) => ({id:++uid, n, s, c, d:PICS});
+const morePdf = () => pdf('comprovante de endereço.pdf', 1, '310 KB');
+const morePic = () => pic('recibo-farmacia.jpg', '1,1 MB', '#8a6fb0');
+
+const S = { view:'merge', theme:'sys', demo:'files', st:'idle', merge:[], img:[], page:'A4', undo:null,
+  split:{file:null, mode:'each', ranges:'', dir:DOCS} };
+const NAV = [['merge','Unificar PDFs'],['split','Separar PDF'],['img','Imagens → PDF']];
+const DEMOS = [['empty','Vazio'],['files','Com arquivos'],['busy','Processando'],['ok','Sucesso'],['err','Erro']];
+let timer;
+
+function setState(demo) {
+  clearTimeout(timer);
+  S.demo = demo; S.undo = null;
+  S.st = ['busy','ok'].includes(demo) || (demo === 'err' && S.view === 'img') ? demo : 'idle';
+}
+function load(demo) {
+  setState(demo);
+  const e = demo === 'empty', bad = demo === 'err';
+  S.merge = e ? [] : [pdf('contrato de locação.pdf',12,'1,8 MB'), pdf('anexo I - vistoria.pdf',bad?0:34,'9,2 MB',bad), pdf('documentos assinados.pdf',3,'640 KB')];
+  S.img = e ? [] : [pic('recibo-mercado.jpg','2,4 MB','#5b8fb9'), pic('nota-fiscal.png','860 KB','#b98a5b'), pic('garantia.webp','420 KB','#5ba37c')];
+  S.split = {file:e ? null : pdf('contrato de locação.pdf',12,'1,8 MB'), mode:e ? 'each' : 'ranges', ranges:e ? '' : bad ? '1-3, 5, 7-40' : '1-3, 5, 7-12', dir:DOCS};
+}
+
+function parse(spec, total) {
+  const parts = spec.split(',').map(s => s.trim()).filter(Boolean), out = [];
+  if (!parts.length) return {why:'Digite os intervalos que quer separar.'};
+  for (const p of parts) {
+    const m = p.match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+    if (!m) return {err:`"${p}" não é um intervalo. Use números, como 1-3 ou 5.`};
+    const a = +m[1], b = +(m[2] ?? m[1]);
+    if (!a || !b) return {err:'As páginas começam em 1.'};
+    if (a > b) return {err:`"${p}" está invertido. Use ${b}-${a}.`};
+    if (b > total) return {err:`"${p}" passa do fim: o PDF tem ${total} páginas. Use no máximo ${total}.`};
+    out.push([a, b]);
+  }
+  return {out};
+}
+function outputs() {
+  const f = S.split.file; if (!f) return {};
+  const r = S.split.mode === 'each' ? {out:Array.from({length:f.p}, (_, i) => [i+1, i+1])} : parse(S.split.ranges, f.p);
+  const w = String(f.p).length, z = n => String(n).padStart(w, '0'), stem = f.n.replace(/\.pdf$/, '');
+  if (r.out) r.names = r.out.map(([a, b]) => `${stem}_${a === b ? z(a) : z(a)+'-'+z(b)}.pdf`);
+  return r;
+}
+
+// resumo, rótulo do botão e motivo de bloqueio
+function action() {
+  if (S.view === 'merge') {
+    const L = S.merge, bad = L.some(f => f.bad), n = L.length, ok = n > 1 && !bad;
+    return {label: n > 1 ? `Unificar ${n} PDFs…` : 'Unificar PDFs…', ok,
+      info: !n ? 'Adicione pelo menos 2 PDFs.' : n < 2 ? 'Adicione mais 1 PDF para unificar.' : bad ? 'Remova o arquivo com erro para continuar.' : `O PDF final terá ${L.reduce((t, f) => t + f.p, 0)} páginas.`,
+      busy:'Unificando PDFs…', done:'PDF salvo como unificado.pdf'};
+  }
+  if (S.view === 'img') {
+    const n = S.img.length;
+    return {label: n ? `Converter ${plural(n,'imagem','imagens')}…` : 'Converter imagens…', ok:n > 0,
+      info: n ? `O PDF final terá ${plural(n,'página','páginas')}.` : 'Adicione pelo menos 1 imagem.', busy:'Convertendo imagens…', done:'PDF salvo como imagens.pdf'};
+  }
+  const r = outputs(), n = r.names?.length;
+  return {label: n ? `Gerar ${plural(n,'arquivo','arquivos')}` : 'Separar PDF', ok:!!n,
+    info: !S.split.file ? 'Escolha o PDF que quer separar.' : r.err ? 'Corrija os intervalos para continuar.' : r.why || 'O PDF original não é alterado.',
+    busy:'Separando PDF…', done: n ? `${plural(n,'arquivo gerado','arquivos gerados')} em ${S.split.dir}` : ''};
+}
+
+const drop = (what, btn, full) => `<div class="drop ${full ? '' : 'big'}" data-drop>${ic('add', full ? 20 : 36)}
+  <p style="${full ? 'flex:1' : ''}">${full ? `Arraste mais ${what} para cá` : `<strong>Arraste ${what} para cá</strong>`}</p>
+  <button class="btn" data-a="add" data-k="add">${btn}</button></div>`;
+
+function list(L, img) {
+  return `<div class="listhead"><h2>${plural(L.length, img ? 'imagem' : 'arquivo', img ? 'imagens' : 'arquivos')}, na ordem do PDF final</h2><button class="link" data-a="clear" data-k="clear">Limpar lista</button></div>
+  <ol class="list">${L.map((f, i) => `<li class="row ${f.bad ? 'bad' : ''}" draggable="true" data-i="${i}">
+    <span class="grip">${ic('grip')}</span><span class="num">${i+1}</span>
+    ${img ? `<svg class="thumb" viewBox="0 0 44 34" aria-hidden="true"><path fill="${f.c}" d="M0 0h44v34H0z"/><path fill="#fff" opacity=".85" d="M13 5h18v24H13z"/><path stroke="${f.c}" stroke-width="1.500" d="M16 11h12M16 16h12M16 21h7"/></svg>` : ''}
+    <div class="name" title="${esc(f.d+'\\'+f.n)}"><div>${esc(f.n)}</div><small>${f.bad ? 'Não foi possível ler: arquivo danificado ou não é um PDF.' : esc(f.d)}</small></div>
+    <div class="meta">${f.bad ? '' : img ? '' : plural(f.p,'página','páginas')+'<br>'}${f.s}</div>
+    <div class="acts">
+      <button class="ico" data-a="up" data-i="${i}" data-k="up${f.id}" ${i ? '' : 'disabled'} title="Mover para cima" aria-label="Mover ${esc(f.n)} para cima">${ic('up')}</button>
+      <button class="ico" data-a="down" data-i="${i}" data-k="down${f.id}" ${i < L.length-1 ? '' : 'disabled'} title="Mover para baixo" aria-label="Mover ${esc(f.n)} para baixo">${ic('down')}</button>
+      <button class="ico" data-a="del" data-i="${i}" data-k="del${f.id}" title="Remover da lista" aria-label="Remover ${esc(f.n)} da lista">${ic('x')}</button>
+    </div></li>`).join('')}</ol>`;
+}
+const radio = (name, v, cur, label) => `<label class="opt"><input type="radio" name="${name}" value="${v}" data-k="${name}${v}" ${v === cur ? 'checked' : ''}>${label}</label>`;
+
+function splitView() {
+  const s = S.split, f = s.file;
+  if (!f) return drop('um PDF', 'Escolher PDF…', false);
+  const r = outputs(), shown = r.names?.slice(0, 6);
+  return `<div class="card" data-drop>${ic('doc', 24)}<div class="name"><div>${esc(f.n)}</div><small>${plural(f.p,'página','páginas')}, ${f.s}, em ${esc(f.d)}</small></div><button class="btn" data-a="clear" data-k="swap">Trocar…</button></div>
+  <fieldset><legend>Como separar</legend><div class="opts">${radio('mode','each',s.mode,'Um arquivo por página')}${radio('mode','ranges',s.mode,'Por intervalos de páginas')}</div></fieldset>
+  ${s.mode === 'ranges' ? `<div class="field"><label for="rg">Intervalos, separados por vírgula</label>
+    <input class="text" id="rg" data-k="rg" value="${esc(s.ranges)}" placeholder="1-3, 5, 7-${f.p}" autocomplete="off" aria-describedby="rgm" aria-invalid="${!!r.err}">
+    <div id="rgm" aria-live="polite">${r.err ? `<p class="msg">${ic('err',16)}<span>${esc(r.err)}</span></p>` : '<p class="dim">Cada intervalo vira um arquivo.</p>'}</div></div>` : ''}
+  ${shown ? `<div class="field"><h2>${plural(r.names.length,'arquivo será gerado','arquivos serão gerados')}</h2><ul class="outs">${shown.map(n => `<li>${esc(n)}</li>`).join('')}${r.names.length > 6 ? `<li class="dim">e mais ${r.names.length-6}</li>` : ''}</ul></div>` : ''}
+  <div class="field" style="justify-items:stretch"><h2>Salvar em</h2><div class="card">${ic('dir',22)}<div class="name"><div>${esc(s.dir)}</div></div><button class="btn" data-a="dir" data-k="dir">Alterar…</button></div></div>`;
+}
+
+function render(focus) {
+  const el = document.activeElement, k = focus || el?.dataset?.k, caret = el?.id === 'rg' ? el.selectionStart : null, top = $('.scroll')?.scrollTop || 0;
+  const dark = S.theme === 'dark' || (S.theme === 'sys' && matchMedia('(prefers-color-scheme:dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const busy = S.st === 'busy', a = action();
+  $('#demo-state').innerHTML = DEMOS.map(([v, t]) => `<button data-demo="${v}" data-k="demo${v}" aria-pressed="${S.demo === v}">${t}</button>`).join('');
+  $('#side').innerHTML = NAV.map(([v, t]) => `<button class="nav" data-nav="${v}" data-k="nav${v}" ${S.view === v ? 'aria-current="page"' : ''}>${ic(v)}${t}</button>`).join('') +
+    `<div class="end"><div class="theme" role="group" aria-label="Tema">${[['sys','Sistema'],['light','Claro'],['dark','Escuro']].map(([v, t]) => `<button data-theme-set="${v}" data-k="th${v}" aria-pressed="${S.theme === v}">${t}</button>`).join('')}</div>
+    <button class="nav" data-a="about" data-k="about">${ic('info')}Sobre</button></div>`;
+  const H = {merge:['Unificar PDFs','Junta vários PDFs em um só, na ordem da lista.'], split:['Separar PDF','Divide um PDF em arquivos menores.'], img:['Imagens → PDF','Cada imagem vira uma página. Aceita JPG, PNG, BMP, GIF, WEBP e TIFF.']}[S.view];
+  const content = S.view === 'split' ? splitView() : S.view === 'merge'
+    ? drop('PDFs','Adicionar PDFs…',S.merge.length) + (S.merge.length ? list(S.merge) : '')
+    : drop('imagens','Adicionar imagens…',S.img.length) + (S.img.length ? list(S.img, true) + `<fieldset><legend>Tamanho da página</legend><div class="opts">${radio('page','A4',S.page,'A4')}${radio('page','Letter',S.page,'Carta')}${radio('page','Image',S.page,'Igual à imagem')}</div></fieldset>` : '');
+  const note = S.st === 'ok' ? `<div class="note ok" role="status">${ic('ok')}<p>${esc(a.done)}</p>${S.view === 'split' ? '' : '<button class="btn" data-a="open" data-k="open">Abrir arquivo</button>'}<button class="btn" data-a="open" data-k="opend">Abrir pasta</button></div>`
+    : S.st === 'err' ? `<div class="note err" role="alert">${ic('err')}<p>Não foi possível salvar imagens.pdf: o arquivo está aberto em outro programa. Feche-o e tente de novo.</p></div>` : '';
+  $('#main').innerHTML = `<div class="scroll" ${busy ? 'inert style="opacity:.55"' : ''}><div><h1>${H[0]}</h1><p class="dim">${H[1]}</p></div>${content}</div>${note}
+    <div class="foot"><div style="flex:1;min-width:0" role="status">${busy ? `${a.busy}<div class="prog"><i></i></div>` : `<span class="${a.ok ? '' : 'dim'}">${a.info}</span>`}</div>
+    <button class="btn pri" data-a="go" data-k="go" ${a.ok && !busy ? '' : 'disabled'}>${a.label}</button></div>`;
+  $('#toast').innerHTML = S.undo ? `<div class="toast">${esc(S.undo.text)}<button data-a="undo" data-k="undo">Desfazer</button></div>` : '';
+  $('.scroll').scrollTop = top;
+  if (k) {
+    let t = document.querySelector(`[data-k="${k}"]`);
+    if (t?.disabled) t = t.parentElement.querySelector('button:not(:disabled)');
+    t?.focus({preventScroll:true});
+    if (caret !== null && t?.id === 'rg') t.setSelectionRange(caret, caret);
+  }
+}
+
+const cur = () => S[S.view];
+const touch = () => { S.st = 'idle'; S.undo = null; };
+function remember(text) { const v = S.view, old = [...cur()]; S.undo = {text, back() { S[v] = old; S.view = v; }}; }
+function add() {
+  touch();
+  if (S.view === 'split') S.split = {...S.split, file:pdf('contrato de locação.pdf',12,'1,8 MB')};
+  else cur().push(S.view === 'merge' ? morePdf() : morePic());
+}
+function move(from, to) { touch(); const L = cur(); L.splice(to, 0, L.splice(from, 1)[0]); }
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const d = b.dataset, i = +d.i;
+  if (d.demo) { load(d.demo); return render(); }
+  if (d.nav) { S.view = d.nav; setState(S.demo); return render(); }
+  if (d.themeSet) { S.theme = d.themeSet; return render(); }
+  if (b.id === 'demo-size') { b.setAttribute('aria-pressed', $('#win').classList.toggle('min')); return; }
+  let f;
+  switch (d.a) {
+    case 'about': $('#ded').hidden = true; $('#about').showModal(); return;
+    case 'add': add(); break;
+    case 'up': move(i, i-1); break;
+    case 'down': move(i, i+1); break;
+    case 'del': { S.st = 'idle'; remember(`"${cur()[i].n}" saiu da lista.`); cur().splice(i, 1); f = 'undo'; break; }
+    case 'clear':
+      S.st = 'idle';
+      if (S.view === 'split') { S.split.file = null; f = 'add'; } else { remember('Lista limpa.'); S[S.view] = []; f = 'undo'; }
+      break;
+    case 'undo': S.undo.back(); S.undo = null; f = 'add'; break;
+    case 'dir': S.split.dir = S.split.dir === DOCS ? 'C:\\Documentos\\Separados' : DOCS; S.st = 'idle'; break;
+    case 'go': S.undo = null; S.st = 'busy'; timer = setTimeout(() => { S.st = 'ok'; render('opend'); }, 1800); break;
+    default: return;
+  }
+  render(f);
+});
+document.addEventListener('change', e => {
+  if (e.target.name === 'mode') S.split.mode = e.target.value; else if (e.target.name === 'page') S.page = e.target.value; else return;
+  S.st = 'idle'; render();
+});
+document.addEventListener('input', e => { if (e.target.id === 'rg') { S.split.ranges = e.target.value; S.st = 'idle'; render(); } });
+
+// arrastar: linhas da lista ou arquivos de fora (simulado)
+let from = null;
+const clearMarks = () => document.querySelectorAll('.into,.over').forEach(x => x.classList.remove('into','over'));
+document.addEventListener('dragstart', e => { const r = e.target.closest?.('.row'); if (r) { from = +r.dataset.i; r.classList.add('drag'); e.dataTransfer.setData('text/plain', ''); } });
+document.addEventListener('dragover', e => {
+  e.preventDefault(); clearMarks();
+  if (from !== null) e.target.closest?.('.row')?.classList.add('into'); else $('[data-drop]')?.classList.add('over');
+});
+document.addEventListener('drop', e => {
+  e.preventDefault(); clearMarks();
+  if (S.st === 'busy') return;
+  if (from !== null) { const r = e.target.closest?.('.row'); if (r) { const t = +r.dataset.i; move(from, from < t ? t-1 : t); } }
+  else if (e.target.closest?.('#win')) add();
+  from = null; render();
+});
+document.addEventListener('dragend', () => { from = null; render(); });
+$('#heart').addEventListener('dblclick', () => $('#ded').hidden = !$('#ded').hidden);
+$('#about-x').addEventListener('click', () => $('#about').close());
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => render());
+
+// link direto, ex.: index.html#view=split&state=err&theme=dark&size=min
+const h = new URLSearchParams(location.hash.slice(1));
+if (NAV.some(n => n[0] === h.get('view'))) S.view = h.get('view');
+if (h.get('theme')) S.theme = h.get('theme');
+if (h.get('size') === 'min') $('#demo-size').setAttribute('aria-pressed', $('#win').classList.toggle('min'));
+load(DEMOS.some(d => d[0] === h.get('state')) ? h.get('state') : 'files');
+render();
+</script>
+</body>
+</html>
